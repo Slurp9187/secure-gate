@@ -207,11 +207,11 @@ use rand::{TryRng, rngs::SysRng};
 /// | The four `_sized::<C>` forms, such as [`try_from_bech32_sized`](Self::try_from_bech32_sized) | `encoding-bech32` | As above, for strings longer than [`BECH32_CODE_LENGTH`](crate::BECH32_CODE_LENGTH) |
 /// | [`from_random(len)`](Self::from_random) | `rand` | System RNG |
 ///
-/// # Note
+/// # Warning
 ///
 /// Ensure your profile sets `panic = "unwind"` — `panic = "abort"` skips destructors
 /// and therefore skips zeroization. (`Dynamic` cannot be `static` since it requires
-/// `Box` allocation, so the static-secret note from `Fixed` does not apply.)
+/// `Box` allocation, so the static-secret warning from `Fixed` does not apply.)
 ///
 /// For `Dynamic<Vec<_>>` and `Dynamic<String>`, capacity-changing mutations can
 /// cause the standard allocator to free the previous buffer without zeroizing it.

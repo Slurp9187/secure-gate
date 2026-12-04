@@ -57,7 +57,7 @@
 //! let owned = secret.into_inner();
 //! ```
 //!
-//! # Note: no `static` secrets
+//! # Warning: no `static` secrets
 //!
 //! `Drop` does not run on `static` items. Placing a `Fixed` in a `static` or
 //! `lazy_static!` will **skip zeroization**. Always use stack or heap allocation.
