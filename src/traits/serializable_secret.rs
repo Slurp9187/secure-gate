@@ -80,7 +80,7 @@
 //! let _ = key;
 //! ```
 //!
-//! # Warnings
+//! # Notes
 //!
 //! - **Serialization exposes the secret** — treat serialized output as sensitive.
 //!   Encrypt, authenticate, and protect transmission/storage.
