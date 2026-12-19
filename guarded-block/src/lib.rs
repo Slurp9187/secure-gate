@@ -408,7 +408,10 @@ impl<const N: usize> GuardedBlock<N> {
     pub fn lock_status(&self) -> Result<(), LockError> {
         // A process ID check, not a fork hook: cheap and async-signal-safe (the fork test
         // calls it in a child). It misses a child that has the parent's ID in a new PID
-        // namespace, which the docs above say.
+        // namespace, which the docs above say. It also misses a descendant that is given
+        // the creator's recycled ID after the creator has exited. That one is known and
+        // left out of the docs on purpose: every holder then descends from a child that
+        // correctly reported `forked`, and "told apart by its process ID" covers it.
         if std::process::id() != self.pid {
             return Err(LockError {
                 cause: LockCause::Forked,
