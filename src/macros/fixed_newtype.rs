@@ -632,7 +632,7 @@ macro_rules! fixed_newtype {
                 pub fn try_from_bech32m_sized<const C: usize>(s: &str, expected_hrp: &str)
                     -> ::core::result::Result<Self, $crate::Bech32Error> {
                     ::core::result::Result::Ok(Self(
-                        $crate::Fixed::try_from_bech32m_sized::<C>(s, expected_hrp)?,
+                        $crate::Fixed::try_from_bech32m_sized::<{ C }>(s, expected_hrp)?,
                     ))
                 }
                 /// Bech32m decode without HRP validation, accepting strings up to `C` characters.
@@ -640,7 +640,7 @@ macro_rules! fixed_newtype {
                 pub fn try_from_bech32m_unchecked_sized<const C: usize>(s: &str)
                     -> ::core::result::Result<Self, $crate::Bech32Error> {
                     ::core::result::Result::Ok(Self(
-                        $crate::Fixed::try_from_bech32m_unchecked_sized::<C>(s)?,
+                        $crate::Fixed::try_from_bech32m_unchecked_sized::<{ C }>(s)?,
                     ))
                 }
             }
@@ -660,7 +660,7 @@ macro_rules! fixed_newtype {
                         hrp: &str,
                         case: $crate::Case,
                     ) -> ::core::result::Result<$crate::EncodedSecret, $crate::Bech32Error> {
-                        $crate::ToBech32m::try_to_bech32m_sized::<C>(&self.0, hrp, case)
+                        $crate::ToBech32m::try_to_bech32m_sized::<{ C }>(&self.0, hrp, case)
                     }
                 }
             }
@@ -683,7 +683,7 @@ macro_rules! fixed_newtype {
                         hrp: &str,
                         case: $crate::Case,
                     ) -> ::core::result::Result<$crate::EncodedSecret, $crate::Bech32Error> {
-                        $crate::ToBech32::try_to_bech32_sized::<C>(&self.0, hrp, case)
+                        $crate::ToBech32::try_to_bech32_sized::<{ C }>(&self.0, hrp, case)
                     }
                 }
             }
@@ -705,7 +705,7 @@ macro_rules! fixed_newtype {
                 pub fn try_from_bech32_sized<const C: usize>(s: &str, expected_hrp: &str)
                     -> ::core::result::Result<Self, $crate::Bech32Error> {
                     ::core::result::Result::Ok(Self(
-                        $crate::Fixed::try_from_bech32_sized::<C>(s, expected_hrp)?,
+                        $crate::Fixed::try_from_bech32_sized::<{ C }>(s, expected_hrp)?,
                     ))
                 }
                 /// Bech32 decode without HRP validation, accepting strings up to `C` characters.
@@ -713,7 +713,7 @@ macro_rules! fixed_newtype {
                 pub fn try_from_bech32_unchecked_sized<const C: usize>(s: &str)
                     -> ::core::result::Result<Self, $crate::Bech32Error> {
                     ::core::result::Result::Ok(Self(
-                        $crate::Fixed::try_from_bech32_unchecked_sized::<C>(s)?,
+                        $crate::Fixed::try_from_bech32_unchecked_sized::<{ C }>(s)?,
                     ))
                 }
             }
