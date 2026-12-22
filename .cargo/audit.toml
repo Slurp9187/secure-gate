@@ -1,0 +1,11 @@
+# serde_json advisories published 2026-12-06, ignored on this branch only.
+#
+# serde_json is a dev-dependency here (through criterion and trybuild), so users of the
+# crate never get it. The fixed releases (1.0.156 and 1.0.157) declare rust-version 1.71,
+# and this line promises 1.70. Remove these entries if the MSRV is ever raised.
+[advisories]
+ignore = [
+    "RUSTSEC-2026-0649",
+    "RUSTSEC-2026-0650",
+    "RUSTSEC-2026-0659",
+]
