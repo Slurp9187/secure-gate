@@ -14,8 +14,8 @@ scaffolding: leave them out.
    value. These compile, and the copy is never wiped.
 3. Give each role its own type with `fixed_newtype!` or `dynamic_newtype!`.
 4. Build keys and bytes in place: `from_random`, `new_with` or a `try_from_*` decoder.
-   `new([u8; N])` and `From` copy, and your original is not wiped. For text you own, use
-   `new(string)`: it takes over the `String`'s buffer. `From<&str>` copies it.
+   `new([u8; N])`, `From<&[u8]>` and `From<&str>` copy, and your original is not wiped. For
+   a `String` or `Vec<u8>` you own, use `new(value)`: it takes over the buffer.
 5. Compare with `ct_eq` (feature `ct-eq`). There is no `==`.
 6. Do not change the capacity of a `Dynamic<Vec<u8>>` or `Dynamic<String>` through
    `with_secret_mut` (`push`, `extend`, `reserve`, `shrink_to_fit`): a reallocation frees the
