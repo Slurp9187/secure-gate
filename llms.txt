@@ -39,7 +39,8 @@ secure-gate = { version = "0.10", features = ["rand", "ct-eq", "encoding-hex"] }
 | `sealed` | `SealedFixed`, `SealedDynamic`, `Prekey`: encrypted in RAM while idle |
 | `full` | everything except `std` and `sealed` |
 
-With `default-features = false` there is no heap: only `Fixed`.
+With `default-features = false` there is no heap: `Dynamic` and the encoders that return strings
+need `alloc`. `Fixed`, its decoders and `SlotWriter` work without it.
 
 ## Which type
 
@@ -54,9 +55,16 @@ With `default-features = false` there is no heap: only `Fixed`.
 
 Spell `String` and `Vec<u8>` literally in the macro. An alias or a full path is rejected.
 
-A role type from these macros reads, measures, compares, encodes and decodes like the wrapper
-it is built on, with the same constructors (`new`, `new_with`, `from_random`, `try_from_*`)
-and, for `Vec<u8>` under `std`, the same `io::Write`.
+A role type from these macros is read, measured and compared like the wrapper it is built on.
+What else it has depends on its shape:
+
+| Shape | Constructors | Encoders and `try_from_*` decoders |
+|---|---|---|
+| Fixed-size | `new`, `new_with(f)`, `try_new_with(f)`, `from_random()` | yes |
+| `Vec<u8>` | `new`, `new_with(len, f)`, `try_new_with(len, f)`, `from_random(len)` | yes |
+| `String` | `new`, `From<&str>` | **no** |
+
+A `Vec<u8>` role also has `io::Write` under `std`.
 
 ## Use
 
@@ -179,7 +187,9 @@ assert_eq!(secret.len(), 26);
 
 ## Sealed (feature `sealed`)
 
-The secret is encrypted while idle and decrypted only for the length of one closure.
+The secret is encrypted while idle. `with_secret`, `with_role` and their `_mut` forms decrypt it
+for that call only, and `ct_eq` decrypts temporarily to compare. `unseal` returns an ordinary
+wrapper or role that stays in plaintext: sealing protection ends there.
 
 ```rust
 use secure_gate::{Prekey, RevealSecret, fixed_newtype, sealed_fixed_newtype};
@@ -299,7 +309,8 @@ wiping on panic matters to the project.
 |---|---|
 | `Secret<T>`, `SecretString`, `SecretBox`, `SecretVec` (from `secrecy`) | `Dynamic<String>`, `Dynamic<Vec<u8>>`, `Fixed<[u8; N]>` |
 | `fixed_alias!`, `dynamic_alias!` (removed) | `fixed_newtype!`, `dynamic_newtype!`, or a plain `type` alias |
-| `from_rng` (removed) | `try_new_with(\|b\| rng.try_fill_bytes(b))` |
+| `from_rng` (removed), fixed size | `try_new_with(\|b\| rng.try_fill_bytes(b))` |
+| `from_rng` (removed), bytes on the heap | `Dynamic::<Vec<u8>>::try_new_with(len, \|b\| rng.try_fill_bytes(b))` |
 | `Dynamic::<String>::new_with` (removed) | `Dynamic::new(string)`, filled once at the right capacity |
 
 ## More
