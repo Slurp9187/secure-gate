@@ -1,0 +1,310 @@
+# secure-gate
+
+> Rust wrappers for secrets: `Fixed<T>` (stack) and `Dynamic<T>` (heap), wiped on drop, redacted in `Debug`, reachable only through named methods. `no_std`. This guide is for AI agents and people writing code that uses secure-gate 0.10. MSRV 1.87.
+
+The API has changed between releases. Trust this file, and the docs for the version in the
+project's `Cargo.lock`, over what you remember. This copy ships inside the crate, so it
+matches the installed version.
+
+## Rules
+
+1. Keep a secret in its wrapper. Read it with `with_secret` and return a result, not the bytes.
+2. Do not copy it out: no `*bytes`, `.to_vec()`, `.clone()` or `.to_string()` on the revealed
+   value. These compile, and the copy is never wiped.
+3. Give each role its own type with `fixed_newtype!` or `dynamic_newtype!`.
+4. Build secrets in place: `from_random`, `new_with` or a `try_from_*` decoder. `new(value)`
+   leaves the original value behind.
+5. Compare with `ct_eq` (feature `ct-eq`). There is no `==`.
+6. Do not change the length of a `Dynamic<Vec<u8>>` or `Dynamic<String>` through
+   `with_secret_mut`: a reallocation frees the old buffer unwiped.
+7. Do not tell the user secure-gate makes a secret unreadable. It prevents accidents. It has
+   had no independent audit.
+
+## Install
+
+```toml
+[dependencies]
+secure-gate = { version = "0.10", features = ["rand", "ct-eq", "encoding-hex"] }
+```
+
+| Feature | Adds |
+|---|---|
+| `alloc` (default) | `Dynamic`, encoders that return strings |
+| `std` | `io::Write` on `Dynamic<Vec<u8>>` and `SlotWriter`, `Dynamic::as_reader()` |
+| `rand` | `from_random()` |
+| `ct-eq` | `ct_eq` |
+| `encoding` | `encoding-hex`, `encoding-base32`, `encoding-base64`, `encoding-bech32` |
+| `serde` | `serde-deserialize` and `serde-serialize` |
+| `cloneable` | opt-in `Clone` |
+| `sealed` | `SealedFixed`, `SealedDynamic`, `Prekey`: encrypted in RAM while idle |
+| `full` | everything except `std` and `sealed` |
+
+With `default-features = false` there is no heap: only `Fixed`.
+
+## Which type
+
+| Secret | Type |
+|---|---|
+| Key, nonce, seed: size known at compile time | `fixed_newtype!(pub Name, 32, "doc");` |
+| Password or text token | `dynamic_newtype!(pub Name, String, "doc");` |
+| Variable-length bytes | `dynamic_newtype!(pub Name, Vec<u8>, "doc");` |
+| Fixed length, but must not live on the stack | `Dynamic<[u8]>` |
+| Long-lived, in a process whose memory may be read while idle | `sealed_fixed_newtype!` or `sealed_dynamic_newtype!` (feature `sealed`) |
+| No role to confuse it with | `Fixed<[u8; N]>`, `Dynamic<String>` |
+
+Spell `String` and `Vec<u8>` literally in the macro. An alias or a full path is rejected.
+
+A role type from these macros reads, measures, compares, encodes and decodes like the wrapper
+it is built on, with the same constructors (`new`, `new_with`, `from_random`, `try_from_*`)
+and, for `Vec<u8>` under `std`, the same `io::Write`.
+
+## Use
+
+Import from the crate root. Methods come from traits, so import the trait you call.
+
+```rust
+use secure_gate::{ConstantTimeEq, RevealSecret, RevealSecretMut, SecretLen, ToHex};
+use secure_gate::{dynamic_newtype, fixed_newtype};
+
+fixed_newtype!(pub EncKey, 32, "Encryption key.");
+dynamic_newtype!(pub Password, String, "User password.");
+
+// Create
+let mut key = EncKey::from_random(); // feature `rand`
+let from_slot = EncKey::new_with(|out: &mut [u8; 32]| out.fill(7));
+let password: Password = "correct horse".into(); // the literal itself is not wiped
+
+// Read: `RevealSecret`
+let first_is_zero = key.with_secret(|k: &[u8; 32]| k[0] == 0);
+let long_enough = password.with_secret(|p: &String| p.chars().count() >= 8);
+assert!(long_enough);
+
+// Measure: `SecretLen`
+assert_eq!(key.len(), 32);
+
+// Change in place: `RevealSecretMut`
+key.with_secret_mut(|k| k[0] ^= 1);
+
+// Compare: `ConstantTimeEq`
+assert!(!key.ct_eq(&from_slot));
+
+// Debug is always redacted
+assert_eq!(format!("{key:?}"), "[REDACTED]");
+
+// Encode and decode. The result of `to_hex` is wiped on drop.
+let hex = key.to_hex();
+let same = EncKey::try_from_hex(&hex)?;
+assert!(key.ct_eq(&same));
+
+// A library needs a reference it cannot take in a closure: `expose_secret`.
+let for_ffi: &[u8; 32] = key.expose_secret();
+assert_eq!(for_ffi.len(), 32);
+
+// Ownership must transfer. Protection ends here.
+let plain: [u8; 32] = same.into_inner();
+# let _ = (first_is_zero, plain);
+# Ok::<(), secure_gate::HexError>(())
+```
+
+Encoders and decoders, each behind its feature:
+
+| Format | Encode (trait) | Decode (on the type) |
+|---|---|---|
+| Hex | `ToHex::to_hex` | `try_from_hex(s)` |
+| Base32 | `ToBase32::to_base32` | `try_from_base32(s)` |
+| Base64url | `ToBase64Url::to_base64url` | `try_from_base64url(s)` |
+| Bech32 | `ToBech32::try_to_bech32(hrp, case)` | `try_from_bech32(s, hrp)` |
+| Bech32m | `ToBech32m::try_to_bech32m(hrp, case)` | `try_from_bech32m(s, hrp)` |
+
+Encoders return `EncodedSecret`. It derefs to `&str`, so pass `&encoded` to an API that
+takes text. `encoded.to_string()` makes a copy that is never wiped.
+
+## Variable-length bytes
+
+Pass the final length and fill the slot, which starts as zeros. `SlotWriter` appends parts
+into it; `push_slice` panics if a part does not fit.
+
+```rust
+use secure_gate::{Fixed, RevealSecret, SecretLen, SlotWriter, dynamic_newtype};
+
+dynamic_newtype!(pub SessionBlob, Vec<u8>, "Label followed by random bytes.");
+
+let label = b"session:";
+let id = Fixed::<[u8; 16]>::from_random();
+let blob = SessionBlob::new_with(label.len() + 16, |slot| {
+    let mut w = SlotWriter::new(slot);
+    w.push_slice(label);
+    id.with_secret(|id| w.push_slice(id));
+});
+assert_eq!(blob.len(), 24);
+```
+
+### From a reader
+
+Never `read_to_end` or `io::copy` a secret through a plain buffer. If the length is known,
+read straight into the slot with `try_new_with`:
+
+```rust
+use secure_gate::{Dynamic, SecretLen};
+use std::io::Read;
+
+let mut source: &[u8] = b"sixteen byte key";
+let key = Dynamic::<Vec<u8>>::try_new_with(16, |slot| source.read_exact(slot))?;
+assert_eq!(key.len(), 16);
+# Ok::<(), std::io::Error>(())
+```
+
+Bound a length that comes from input before you allocate it.
+
+If the length is unknown (`std`), read through a wrapped chunk and write to the wrapper
+itself, which wipes each buffer it outgrows:
+
+```rust
+use secure_gate::{Dynamic, Fixed, RevealSecret, RevealSecretMut, SecretLen};
+use std::io::{Read, Write};
+
+let mut source: &[u8] = b"a secret of unknown length";
+let mut secret = Dynamic::<Vec<u8>>::new(Vec::new()); // empty, so `new` leaves nothing behind
+let mut chunk = Fixed::<[u8; 64]>::new_with(|_| {});
+loop {
+    let n = chunk.with_secret_mut(|c| source.read(c))?;
+    if n == 0 {
+        break;
+    }
+    chunk.with_secret(|c| secret.write_all(&c[..n]))?; // the wrapper's `write_all`, not the `Vec`'s
+}
+assert_eq!(secret.len(), 26);
+# Ok::<(), std::io::Error>(())
+```
+
+## Sealed (feature `sealed`)
+
+The secret is encrypted while idle and decrypted only for the length of one closure.
+
+```rust
+use secure_gate::{Prekey, RevealSecret, fixed_newtype, sealed_fixed_newtype};
+
+fixed_newtype!(pub AppKey, 32, "The app key.");
+sealed_fixed_newtype!(pub SealedAppKey, AppKey, "The app key, sealed while idle.");
+
+let prekey = Prekey::new(); // one per session, shared by every sealed value
+if let Err(why) = prekey.lock_status() {
+    eprintln!("pre-key not locked against swap: {why}"); // sealing still works
+}
+
+let sealed = SealedAppKey::from_random(&prekey);
+sealed.with_secret(|k: &[u8; 32]| assert_eq!(k.len(), 32));
+fn use_key(key: &AppKey) -> bool {
+    key.with_secret(|k| k.len() == 32)
+}
+assert!(sealed.with_role(use_key)); // for code that takes the role; returns what it returns
+let key: AppKey = sealed.unseal(); // back to a plain role
+# let _ = key;
+```
+
+- There is no `expose_secret` on a sealed type.
+- Each access costs microseconds and needs about 32 KiB of free stack, more for keys of
+  several KiB. Not for hot loops or small thread stacks.
+- It does not protect against a debugger or code running in the process.
+
+## Serde and Clone are opt-in
+
+`Fixed` and `Dynamic` implement `Deserialize` with `serde-deserialize` (`Dynamic` limit:
+1 MiB). A role type needs `derive: [Deserialize]` to be a field in a config struct. The text
+you parse from is your own buffer and is not wiped.
+
+```rust
+use secure_gate::{SecretLen, dynamic_newtype};
+
+dynamic_newtype!(pub ApiToken, String, "API token.", derive: [Deserialize]);
+
+#[derive(serde::Deserialize)]
+struct Config {
+    api_token: ApiToken,
+}
+
+let config: Config = serde_json::from_str(r#"{"api_token":"tok_123"}"#)?;
+assert_eq!(config.api_token.len(), 7);
+# Ok::<(), serde_json::Error>(())
+```
+
+`Serialize` and
+`Clone` need a marker trait (`SerializableSecret`, `CloneableSecret`) on an inner type you
+define. You cannot add them to `Dynamic<String>` or `Fixed<[u8; N]>`. Ask the user before
+adding either: each creates another copy of the secret.
+
+## Mistakes to avoid
+
+These do not compile.
+
+There is no `==`. Use `a.ct_eq(&b)`.
+
+```rust,compile_fail,E0369
+# use secure_gate::Fixed;
+let a = Fixed::new([1u8; 32]);
+let b = Fixed::new([1u8; 32]);
+let _ = a == b;
+```
+
+A wrapper does not deref or index. Use `with_secret`.
+
+```rust,compile_fail,E0608
+# use secure_gate::Fixed;
+let key = Fixed::new([1u8; 32]);
+let _ = key[0];
+```
+
+`len()` needs `use secure_gate::SecretLen;`.
+
+```rust,compile_fail,E0599
+# use secure_gate::{Fixed, RevealSecret};
+let key = Fixed::new([1u8; 32]);
+let _ = key.len();
+```
+
+A `Dynamic` constructor must be told which shape it builds.
+
+```rust,compile_fail,E0283
+# use secure_gate::Dynamic;
+let key = Dynamic::new_with(32, |slot| slot.fill(1)); // write `Dynamic::<Vec<u8>>::new_with`
+```
+
+One role is not another, even at the same size.
+
+```rust,compile_fail,E0308
+# use secure_gate::fixed_newtype;
+fixed_newtype!(pub EncKey, 32);
+fixed_newtype!(pub MacKey, 32);
+fn encrypt(_: &EncKey) {}
+encrypt(&MacKey::new([0u8; 32]));
+```
+
+These compile and are wrong.
+
+```rust
+use secure_gate::{Fixed, RevealSecret};
+let key = Fixed::new([1u8; 32]);
+
+let copy: [u8; 32] = key.with_secret(|k| *k); // WRONG: unwiped copy outlives the wrapper
+let heap = key.with_secret(|k| k.to_vec()); // WRONG: same
+# let _ = (copy, heap);
+```
+
+Also wrong: a secret in a `static` (never dropped, so never wiped), and `panic = "abort"` if
+wiping on panic matters to the project.
+
+## Names that do not exist
+
+| Do not write | Write |
+|---|---|
+| `Secret<T>`, `SecretString`, `SecretBox`, `SecretVec` (from `secrecy`) | `Dynamic<String>`, `Dynamic<Vec<u8>>`, `Fixed<[u8; N]>` |
+| `fixed_alias!`, `dynamic_alias!` (removed) | `fixed_newtype!`, `dynamic_newtype!`, or a plain `type` alias |
+| `from_rng` (removed) | `try_new_with(\|b\| rng.try_fill_bytes(b))` |
+| `Dynamic::<String>::new_with` (removed) | `Dynamic::new(string)`, filled once at the right capacity |
+
+## More
+
+- [API docs](https://docs.rs/secure-gate): every method and trait.
+- [README](https://github.com/Slurp9187/secure-gate/blob/main/README.md): overview and feature tiers.
+- [SECURITY.md](https://github.com/Slurp9187/secure-gate/blob/main/SECURITY.md): threat model, limits, call sites to audit.
+- [CHANGELOG.md](https://github.com/Slurp9187/secure-gate/blob/main/CHANGELOG.md): breaking changes and migration steps.

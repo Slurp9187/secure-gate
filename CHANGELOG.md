@@ -13,6 +13,8 @@ included, is recorded in the `release/0.8` branch's own changelog.
 
 ### Documentation
 
+- Added `llms.txt`, a short usage guide for AI agents, shipped in the package and linked from
+  the README and the crate docs. Its examples run as doctests.
 - `SECURITY.md` and `README.md` name the RustSec advisory for the zeroize-on-drop flaw in
   0.5.0 through 0.7.0-rc.14: RUSTSEC-2026-0590.
 
