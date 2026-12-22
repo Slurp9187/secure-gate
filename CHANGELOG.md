@@ -11,6 +11,12 @@ included, is recorded in the `release/0.8` branch's own changelog.
 
 ## [Unreleased]
 
+### Fixed
+
+- `fixed_newtype!` and `dynamic_newtype!(…, Vec<u8>)` compile next to a type of yours named
+  `C`. With `encoding-bech32` on, their bech32 forwards passed a const parameter as `::<C>`,
+  which resolved to that type instead (E0747). Nothing else about the generated types changes.
+
 ### Documentation
 
 - `SECURITY.md` and `README.md` name the RustSec advisory for the zeroize-on-drop flaw in
