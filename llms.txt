@@ -15,12 +15,18 @@ scaffolding: leave them out.
 3. Give each role its own type with `fixed_newtype!` or `dynamic_newtype!`.
 4. Build keys and bytes in place: `from_random`, `new_with` or a `try_from_*` decoder.
    `new([u8; N])`, `From<&[u8]>` and `From<&str>` copy, and your original is not wiped. For
-   a `String` or `Vec<u8>` you own, use `new(value)`: it takes over the buffer.
+   a `String` or `Vec<u8>` you own, use `new(value)`: it takes over the buffer. If you grow
+   the value while building it, unwiped copies can be left in freed memory, so allocate the
+   full size first.
 5. Compare with `ct_eq` (feature `ct-eq`). There is no `==`.
-6. Do not change the capacity of a `Dynamic<Vec<u8>>` or `Dynamic<String>` through
-   `with_secret_mut` (`push`, `extend`, `reserve`, `shrink_to_fit`): a reallocation frees the
-   old buffer unwiped.
-7. Do not tell the user secure-gate makes a secret unreadable. It prevents accidents. It has
+6. Do not change the capacity of a held `Vec<u8>` or `String` through `with_secret_mut` or
+   `expose_secret_mut` (`push`, `extend`, `reserve`, `write!`, `shrink_to_fit`): a
+   reallocation frees the old buffer unwiped. This applies to role types too, and to
+   `as_wrapper_mut`.
+7. Pass secrets by reference. Moving a `Fixed` can leave its bytes in the old stack slot.
+8. Know where wiping stops: see [Where wiping stops](#where-wiping-stops) before you use a
+   method that is not in this guide's examples.
+9. Do not tell the user secure-gate makes a secret unreadable. It prevents accidents. It has
    had no independent audit.
 
 ## Install
@@ -33,8 +39,8 @@ secure-gate = { version = "0.10", features = ["rand", "ct-eq", "encoding-hex"] }
 | Feature | Adds |
 |---|---|
 | `alloc` (default) | `Dynamic`, encoders that return strings |
-| `std` | `io::Write` on `Dynamic<Vec<u8>>` and `SlotWriter`, `Dynamic::as_reader()` |
-| `rand` | `from_random()` |
+| `std` | `io::Write` on `Dynamic<Vec<u8>>` and `SlotWriter`; `Dynamic<Vec<u8>>::as_reader()`, which copies into a buffer you own and must wipe |
+| `rand` | `from_random()`; panics if the system RNG fails |
 | `ct-eq` | `ct_eq` |
 | `encoding` | `encoding-hex`, `encoding-base32`, `encoding-base64`, `encoding-bech32` |
 | `serde` | `serde-deserialize` and `serde-serialize` |
@@ -52,11 +58,15 @@ need `alloc`. `Fixed`, its decoders and `SlotWriter` work without it.
 | Key, nonce, seed: size known at compile time | `fixed_newtype!(pub Name, 32, "doc");` |
 | Password or text token | `dynamic_newtype!(pub Name, String, "doc");` |
 | Variable-length bytes | `dynamic_newtype!(pub Name, Vec<u8>, "doc");` |
-| Fixed length, but must not live on the stack | `Dynamic<[u8]>` |
+| Fixed length, but must not live on the stack | `Dynamic<[u8]>`, built with `new_with`, `try_new_with`, `from_random` or a decoder, not `new(vec)` |
 | Long-lived, in a process whose memory may be read while idle | `sealed_fixed_newtype!` or `sealed_dynamic_newtype!` (feature `sealed`) |
 | No role to confuse it with | `Fixed<[u8; N]>`, `Dynamic<String>` |
 
 Spell `String` and `Vec<u8>` literally in the macro. An alias or a full path is rejected.
+Do not add `generic` to get past that: the role then has no safe way to grow.
+
+`Dynamic::<[u8]>::new(vec)` shrinks a `Vec` that has spare capacity, which can free the old
+buffer unwiped. The constructors named in the table allocate the exact length.
 
 A role type from these macros is read, measured and compared like the wrapper it is built on.
 What else it has depends on its shape:
@@ -130,7 +140,9 @@ Encoders and decoders, each behind its feature:
 `case` is `secure_gate::Case::Lower` or `Case::Upper`.
 
 Encoders return `EncodedSecret`. It derefs to `&str`, so pass `&encoded` to an API that
-takes text. `encoded.to_string()` makes a copy that is never wiped.
+takes text. Any `str` method that returns a `String` makes a copy that is never wiped:
+`to_string()`, `to_ascii_uppercase()`, `replace()`. For uppercase, use `to_hex_upper()` or
+`Case::Upper`.
 
 ## Variable-length bytes
 
@@ -167,7 +179,9 @@ assert_eq!(key.len(), 16);
 # Ok::<(), std::io::Error>(())
 ```
 
-Bound a length that comes from input before you allocate it.
+Bound a length that comes from input before you allocate it. Without `std`, this is also the
+only safe way to take a secret of unknown length: allocate the bound and keep the real length
+yourself.
 
 If the length is unknown (`std`), read through a wrapped chunk and write to the wrapper
 itself, which wipes each buffer it outgrows:
@@ -242,7 +256,7 @@ assert!(sealed.with_secret(|p: &String| p.len() >= 8));
 
 `Fixed` and `Dynamic` implement `Deserialize` with `serde-deserialize` (`Dynamic` limit:
 1 MiB). A role type needs `derive: [Deserialize]` to be a field in a config struct. The text
-you parse from is your own buffer and is not wiped.
+you parse from, and any buffer inside the parser, are not wiped.
 
 Byte secrets deserialize from a sequence of numbers, not from hex or base64 text. For encoded
 text, deserialize a `Dynamic<String>`, then decode it:
@@ -265,7 +279,42 @@ assert_eq!(config.api_token.len(), 7);
 
 `Serialize` and `Clone` need a marker trait (`SerializableSecret`, `CloneableSecret`) on an
 inner type you define. You cannot add them to `Dynamic<String>` or `Fixed<[u8; N]>`. Ask the user before
-adding either: each creates another copy of the secret.
+adding either. A clone is one more wiped copy; serialized output is a copy nothing wipes.
+
+## Where wiping stops
+
+secure-gate wipes the buffers it owns. It does not follow the secret past these points:
+
+| Point | What is not wiped |
+|---|---|
+| Inside `with_secret` / `with_secret_mut`, or through `expose_secret` / `expose_secret_mut` | Any copy you or a function you call makes: `*bytes`, `.to_vec()`, `.clone()`, `format!` |
+| Growing, reserving or shrinking a held `Vec<u8>` / `String` | The old buffer (rule 6) |
+| `into_inner()`, on a secret or an `EncodedSecret` | The plain value you now own |
+| `EncodedSecret::into_zeroizing()` | Copies made from the `Zeroizing<String>`; it is itself wiped on drop |
+| `&encoded` | Any owned copy: `.to_string()`, `json!({"key": &*encoded})` |
+| `as_reader()`, serde `Serialize` | The buffer or output written to |
+| What you pass in: `From<&str>`, `From<&[u8]>`, `TryFrom<&[u8]>`, `new([u8; N])`, `try_from_*(text)`, parsed text | Your original |
+| `io::copy`, `Stdin`, a `BufReader` | Their own internal buffers |
+| Moving a `Fixed` (by value, by return, into a field), or the result of `unseal()` | The old stack slot |
+| `panic = "abort"`, `process::exit`, a kill or a crash, a `static`, `mem::forget` | Everything: `Drop` does not run |
+| Swap, hibernation, core dumps, a debugger, code running in the process | Outside the crate; use operating-system controls |
+
+If you must cross one of these points, say so in a comment and tell the user. To copy a secret
+into another wrapper, go wrapper to wrapper:
+
+```rust
+use secure_gate::{Fixed, RevealSecret, RevealSecretMut};
+
+let source = Fixed::new([1u8; 32]);
+let mut target = Fixed::<[u8; 32]>::new_with(|_| {});
+source.with_secret(|s| target.with_secret_mut(|t| t.copy_from_slice(s)));
+assert!(target.with_secret(|t| t[0] == 1));
+```
+
+Not about wiping, but easy to miss: `ct_eq` on `String` and `Vec<u8>` returns early when the
+lengths differ, so it reveals the length. `FixedStorage`, `CloneableSecret` and
+`SerializableSecret` are promises the compiler does not check. Ask the user before you
+implement one.
 
 ## Mistakes to avoid
 
@@ -324,8 +373,20 @@ let heap = key.with_secret(|k| k.to_vec()); // WRONG: same
 # let _ = (copy, heap);
 ```
 
-Also wrong: a secret in a `static` (never dropped, so never wiped), and `panic = "abort"` if
-wiping on panic matters to the project.
+Also wrong: a secret in a `static` (never dropped, so never wiped), and `panic = "abort"`,
+which skips the wipe on a panic.
+
+Growing a held secret compiles too.
+
+```rust
+use secure_gate::{Dynamic, RevealSecretMut};
+let mut token = Dynamic::<String>::new(String::from("tok_"));
+
+token.with_secret_mut(|t| t.push_str("live_123")); // WRONG: may free the old buffer unwiped
+token.expose_secret_mut().push_str("456"); // WRONG: same
+```
+
+Build the full value first, or replace the wrapper with a new one.
 
 ## Names that do not exist
 
