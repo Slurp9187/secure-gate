@@ -23,7 +23,8 @@ scaffolding: leave them out.
    `expose_secret_mut` (`push`, `extend`, `reserve`, `write!`, `shrink_to_fit`): a
    reallocation frees the old buffer unwiped. This applies to role types too, and to
    `as_wrapper_mut`.
-7. Pass secrets by reference. Moving a `Fixed` can leave its bytes in the old stack slot.
+7. Pass secrets by reference. Moving a `Fixed` or a fixed-size role can leave its bytes
+   in the old stack slot.
 8. Know where wiping stops: see [Where wiping stops](#where-wiping-stops) before you use a
    method that is not in this guide's examples.
 9. Do not tell the user secure-gate makes a secret unreadable. It prevents accidents. It has
@@ -39,7 +40,7 @@ secure-gate = { version = "0.10", features = ["rand", "ct-eq", "encoding-hex"] }
 | Feature | Adds |
 |---|---|
 | `alloc` (default) | `Dynamic`, encoders that return strings |
-| `std` | `io::Write` on `Dynamic<Vec<u8>>` and `SlotWriter`; `Dynamic<Vec<u8>>::as_reader()`, which copies into a buffer you own and must wipe |
+| `std` | `io::Write` on `Dynamic<Vec<u8>>` and `SlotWriter`; `Dynamic<Vec<u8>>::as_reader()`, which copies into a buffer you own and must wipe. `Vec<u8>` roles have both |
 | `rand` | `from_random()`; panics if the system RNG fails |
 | `ct-eq` | `ct_eq` |
 | `encoding` | `encoding-hex`, `encoding-base32`, `encoding-base64`, `encoding-bech32` |
@@ -77,7 +78,7 @@ What else it has depends on its shape:
 | `Vec<u8>` | `new`, `new_with(len, f)`, `try_new_with(len, f)`, `from_random(len)`, `From<&[u8]>` | yes |
 | `String` | `new`, `From<&str>` | **no** |
 
-A `Vec<u8>` role also has `io::Write` under `std`.
+A `Vec<u8>` role also has `io::Write` and `as_reader()` under `std`.
 
 ## Use
 
@@ -206,8 +207,8 @@ assert_eq!(secret.len(), 26);
 
 ## Sealed (feature `sealed`)
 
-The secret is encrypted while idle. `with_secret`, `with_role` and their `_mut` forms decrypt it
-for that call only, and `ct_eq` decrypts temporarily to compare. `unseal` returns an ordinary
+The secret is encrypted while idle. `with_secret`, `with_role` (sealed roles only) and their
+`_mut` forms decrypt it for that call only, and `ct_eq` decrypts temporarily to compare. `unseal` returns an ordinary
 wrapper or role that stays in plaintext: sealing protection ends there.
 
 ```rust
@@ -248,8 +249,9 @@ assert!(sealed.with_secret(|p: &String| p.len() >= 8));
 - Fixed-size sealed roles also have `seal(role, &prekey)`. Variable-length ones have no
   `from_random` and no `with_role_mut`; their `with_secret_mut` cannot change the length.
 - There is no `expose_secret` on a sealed type.
-- Each access costs microseconds and needs about 32 KiB of free stack, more for keys of
-  several KiB. Not for hot loops or small thread stacks.
+- Only `String` and `Vec<u8>` secrets can be sealed on the heap, not `Dynamic<[u8]>`.
+- Each access costs microseconds and needs about 32 KiB of free stack, more for a fixed-size
+  key of several KiB. Not for hot loops or small thread stacks.
 - It does not protect against a debugger or code running in the process.
 
 ## Serde and Clone are opt-in
@@ -278,8 +280,9 @@ assert_eq!(config.api_token.len(), 7);
 ```
 
 `Serialize` and `Clone` need a marker trait (`SerializableSecret`, `CloneableSecret`) on an
-inner type you define. You cannot add them to `Dynamic<String>` or `Fixed<[u8; N]>`. Ask the user before
-adding either. A clone is one more wiped copy; serialized output is a copy nothing wipes.
+inner type you define. You cannot add them to `Dynamic<String>` or `Fixed<[u8; N]>`. A role type is
+yours, so there you write `impl Clone` or `impl Serialize` by hand. Ask the user before adding
+either. A clone is one more wiped copy; serialized output is a copy nothing wipes.
 
 ## Where wiping stops
 
@@ -295,7 +298,7 @@ secure-gate wipes the buffers it owns. It does not follow the secret past these 
 | `as_reader()`, serde `Serialize` | The buffer or output written to |
 | What you pass in: `From<&str>`, `From<&[u8]>`, `TryFrom<&[u8]>`, `new([u8; N])`, `try_from_*(text)`, parsed text | Your original |
 | `io::copy`, `Stdin`, a `BufReader` | Their own internal buffers |
-| Moving a `Fixed` (by value, by return, into a field), or the result of `unseal()` | The old stack slot |
+| Moving a `Fixed` or a fixed-size role (by value, by return, into a field), including the one a fixed-size `unseal()` returns. A heap secret moves only its pointer | The old stack slot |
 | `panic = "abort"`, `process::exit`, a kill or a crash, a `static`, `mem::forget` | Everything: `Drop` does not run |
 | Swap, hibernation, core dumps, a debugger, code running in the process | Outside the crate; use operating-system controls |
 
@@ -311,8 +314,9 @@ source.with_secret(|s| target.with_secret_mut(|t| t.copy_from_slice(s)));
 assert!(target.with_secret(|t| t[0] == 1));
 ```
 
-Not about wiping, but easy to miss: `ct_eq` on `String` and `Vec<u8>` returns early when the
-lengths differ, so it reveals the length. `FixedStorage`, `CloneableSecret` and
+Not about wiping, but easy to miss: `ct_eq` on any variable-length secret (`Dynamic`,
+its roles and the sealed forms) returns early when the lengths differ, so timing reveals
+whether they match. `FixedStorage`, `CloneableSecret` and
 `SerializableSecret` are promises the compiler does not check. Ask the user before you
 implement one.
 
@@ -395,7 +399,7 @@ Build the full value first, or replace the wrapper with a new one.
 | `Secret<T>`, `SecretString`, `SecretBox`, `SecretVec` (from `secrecy`) | `Dynamic<String>`, `Dynamic<Vec<u8>>`, `Fixed<[u8; N]>` |
 | `fixed_alias!`, `dynamic_alias!` (removed) | `fixed_newtype!`, `dynamic_newtype!`, or a plain `type` alias |
 | `from_rng` (removed), fixed size | `try_new_with(\|b\| rng.try_fill_bytes(b))` |
-| `from_rng` (removed), bytes on the heap | `Dynamic::<Vec<u8>>::try_new_with(len, \|b\| rng.try_fill_bytes(b))` |
+| `from_rng` (removed), bytes on the heap | `try_new_with(len, \|b\| rng.try_fill_bytes(b))` on `Dynamic::<Vec<u8>>` or a `Vec<u8>` role |
 | `Dynamic::<String>::new_with` (removed) | `Dynamic::new(string)`, filled once at the right capacity |
 
 ## More
