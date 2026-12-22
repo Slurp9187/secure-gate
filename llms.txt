@@ -4,7 +4,8 @@
 
 The API has changed between releases. Trust this file, and the docs for the version in the
 project's `Cargo.lock`, over what you remember. This copy ships inside the crate, so it
-matches the installed version.
+matches the installed version. In the examples, lines that start with `# ` are test
+scaffolding: leave them out.
 
 ## Rules
 
@@ -12,11 +13,13 @@ matches the installed version.
 2. Do not copy it out: no `*bytes`, `.to_vec()`, `.clone()` or `.to_string()` on the revealed
    value. These compile, and the copy is never wiped.
 3. Give each role its own type with `fixed_newtype!` or `dynamic_newtype!`.
-4. Build secrets in place: `from_random`, `new_with` or a `try_from_*` decoder. `new(value)`
-   leaves the original value behind.
+4. Build keys and bytes in place: `from_random`, `new_with` or a `try_from_*` decoder.
+   `new([u8; N])` and `From` copy, and your original is not wiped. For text you own, use
+   `new(string)`: it takes over the `String`'s buffer. `From<&str>` copies it.
 5. Compare with `ct_eq` (feature `ct-eq`). There is no `==`.
-6. Do not change the length of a `Dynamic<Vec<u8>>` or `Dynamic<String>` through
-   `with_secret_mut`: a reallocation frees the old buffer unwiped.
+6. Do not change the capacity of a `Dynamic<Vec<u8>>` or `Dynamic<String>` through
+   `with_secret_mut` (`push`, `extend`, `reserve`, `shrink_to_fit`): a reallocation frees the
+   old buffer unwiped.
 7. Do not tell the user secure-gate makes a secret unreadable. It prevents accidents. It has
    had no independent audit.
 
@@ -60,8 +63,8 @@ What else it has depends on its shape:
 
 | Shape | Constructors | Encoders and `try_from_*` decoders |
 |---|---|---|
-| Fixed-size | `new`, `new_with(f)`, `try_new_with(f)`, `from_random()` | yes |
-| `Vec<u8>` | `new`, `new_with(len, f)`, `try_new_with(len, f)`, `from_random(len)` | yes |
+| Fixed-size | `new`, `new_with(f)`, `try_new_with(f)`, `from_random()`, `TryFrom<&[u8]>` | yes |
+| `Vec<u8>` | `new`, `new_with(len, f)`, `try_new_with(len, f)`, `from_random(len)`, `From<&[u8]>` | yes |
 | `String` | `new`, `From<&str>` | **no** |
 
 A `Vec<u8>` role also has `io::Write` under `std`.
@@ -123,6 +126,8 @@ Encoders and decoders, each behind its feature:
 | Base64url | `ToBase64Url::to_base64url` | `try_from_base64url(s)` |
 | Bech32 | `ToBech32::try_to_bech32(hrp, case)` | `try_from_bech32(s, hrp)` |
 | Bech32m | `ToBech32m::try_to_bech32m(hrp, case)` | `try_from_bech32m(s, hrp)` |
+
+`case` is `secure_gate::Case::Lower` or `Case::Upper`.
 
 Encoders return `EncodedSecret`. It derefs to `&str`, so pass `&encoded` to an API that
 takes text. `encoded.to_string()` makes a copy that is never wiped.
@@ -212,6 +217,22 @@ let key: AppKey = sealed.unseal(); // back to a plain role
 # let _ = key;
 ```
 
+A password or other variable-length secret is sealed from its role:
+
+```rust
+use secure_gate::{Prekey, dynamic_newtype, sealed_dynamic_newtype};
+
+dynamic_newtype!(pub Password, String, "A login password.");
+sealed_dynamic_newtype!(pub SealedPassword, Password, "A login password, sealed while idle.");
+
+let prekey = Prekey::new();
+let typed = String::from("correct horse");
+let sealed = SealedPassword::seal(Password::new(typed), &prekey);
+assert!(sealed.with_secret(|p: &String| p.len() >= 8));
+```
+
+- Fixed-size sealed roles also have `seal(role, &prekey)`. Variable-length ones have no
+  `from_random` and no `with_role_mut`; their `with_secret_mut` cannot change the length.
 - There is no `expose_secret` on a sealed type.
 - Each access costs microseconds and needs about 32 KiB of free stack, more for keys of
   several KiB. Not for hot loops or small thread stacks.
@@ -222,6 +243,10 @@ let key: AppKey = sealed.unseal(); // back to a plain role
 `Fixed` and `Dynamic` implement `Deserialize` with `serde-deserialize` (`Dynamic` limit:
 1 MiB). A role type needs `derive: [Deserialize]` to be a field in a config struct. The text
 you parse from is your own buffer and is not wiped.
+
+Byte secrets deserialize from a sequence of numbers, not from hex or base64 text. For encoded
+text, deserialize a `Dynamic<String>`, then decode it:
+`key_text.with_secret(|s| EncKey::try_from_hex(s))`.
 
 ```rust
 use secure_gate::{SecretLen, dynamic_newtype};
@@ -238,9 +263,8 @@ assert_eq!(config.api_token.len(), 7);
 # Ok::<(), serde_json::Error>(())
 ```
 
-`Serialize` and
-`Clone` need a marker trait (`SerializableSecret`, `CloneableSecret`) on an inner type you
-define. You cannot add them to `Dynamic<String>` or `Fixed<[u8; N]>`. Ask the user before
+`Serialize` and `Clone` need a marker trait (`SerializableSecret`, `CloneableSecret`) on an
+inner type you define. You cannot add them to `Dynamic<String>` or `Fixed<[u8; N]>`. Ask the user before
 adding either: each creates another copy of the secret.
 
 ## Mistakes to avoid
