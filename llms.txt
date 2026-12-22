@@ -315,8 +315,8 @@ assert!(target.with_secret(|t| t[0] == 1));
 ```
 
 Not about wiping, but easy to miss: `ct_eq` on any variable-length secret (`Dynamic`,
-its roles and the sealed forms) returns early when the lengths differ, so timing reveals
-whether they match. `FixedStorage`, `CloneableSecret` and
+its roles and the sealed forms) returns early when the lengths differ, so a length mismatch is
+observable through timing. At equal lengths the comparison is constant-time. `FixedStorage`, `CloneableSecret` and
 `SerializableSecret` are promises the compiler does not check. Ask the user before you
 implement one.
 
