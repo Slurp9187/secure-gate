@@ -56,10 +56,12 @@ a buffer, the crate does not follow it. It names the exit, documents the copy, a
 | `sealed` plaintext temporaries and the pre-key | The stack, registers, swap and core dumps (§1, §3) |
 
 Two reasons for a hard line. The left column is a finite list, and each entry has a test
-that fails if the wipe stops (`tests/heap_zeroize.rs`, `tests/asm_dse_check.rs`, `tests/stream_secret_tests.rs`, and
-`guarded-block`'s own tests for the pre-key). Nothing in the right column can be tested
-from here, and protecting one more layer always looks reasonable, so without the line the
-crate would end up claiming what it cannot prove.
+that fails if the wipe stops (`tests/heap_zeroize.rs`, `tests/asm_dse_check.rs`,
+`tests/stream_secret_tests.rs`, and `guarded-block`'s own tests for the pre-key). For
+`stream_secret`'s chunk, the test covers the wipe between reads; the wipe when the call
+ends is `Fixed`'s drop, which no test observes on this chunk. Nothing in the right column
+can be tested from here, and protecting one more layer always looks reasonable, so without
+the line the crate would end up claiming what it cannot prove.
 
 For a buffer that seems to sit on the line, ask whether the crate could own it without new
 API or `unsafe`. If it can, it is inside. If it cannot, it is documented and left alone.

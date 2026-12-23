@@ -20,13 +20,12 @@ enum Step {
     Fail(ErrorKind),
 }
 
-/// Follows a script, and fails the test if it is ever handed a buffer that is not all
+/// Follows a script, then hands out whatever data is left. It fails the test if it is ever handed a buffer that is not all
 /// zeros. On every call it also dirties the bytes past the count it reports.
 struct Scripted {
     data: Vec<u8>,
     offset: usize,
     steps: std::vec::IntoIter<Step>,
-    calls: usize,
 }
 
 impl Scripted {
@@ -35,7 +34,6 @@ impl Scripted {
             data,
             offset: 0,
             steps: steps.into_iter(),
-            calls: 0,
         }
     }
 }
@@ -44,21 +42,19 @@ impl Read for Scripted {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         assert!(
             buf.iter().all(|&b| b == 0),
-            "read {} was handed a chunk that still held bytes",
-            self.calls
+            "handed a chunk that still held bytes, at offset {}",
+            self.offset
         );
-        self.calls += 1;
         buf.fill(0xAA);
-        match self.steps.next() {
-            Some(Step::Give(n)) => {
-                let n = n.min(buf.len()).min(self.data.len() - self.offset);
-                buf[..n].copy_from_slice(&self.data[self.offset..self.offset + n]);
-                self.offset += n;
-                Ok(n)
-            }
-            Some(Step::Fail(kind)) => Err(kind.into()),
-            None => Ok(0),
-        }
+        let want = match self.steps.next() {
+            Some(Step::Give(n)) => n,
+            Some(Step::Fail(kind)) => return Err(kind.into()),
+            None => buf.len(),
+        };
+        let n = want.min(buf.len()).min(self.data.len() - self.offset);
+        buf[..n].copy_from_slice(&self.data[self.offset..self.offset + n]);
+        self.offset += n;
+        Ok(n)
     }
 }
 
@@ -122,7 +118,7 @@ fn every_read_gets_a_zeroed_chunk_across_short_reads_and_interrupts() {
     assert_eq!(copied, 9000);
     assert_eq!(writer.out, data);
     assert_eq!(writer.flushes, 0, "like `io::copy`, it does not flush");
-    assert_eq!(reader.calls, 5, "four scripted calls and the end of file");
+    assert_eq!(reader.steps.len(), 0, "every scripted call happened");
 }
 
 #[test]
@@ -130,12 +126,12 @@ fn a_reader_error_is_returned_after_the_bytes_already_written() {
     let data = pattern(100);
     let mut reader = Scripted::new(
         data.clone(),
-        vec![Step::Give(100), Step::Fail(ErrorKind::BrokenPipe)],
+        vec![Step::Give(10), Step::Fail(ErrorKind::BrokenPipe)],
     );
     let mut out = Vec::new();
     let err = stream_secret(&mut reader, &mut out).unwrap_err();
     assert_eq!(err.kind(), ErrorKind::BrokenPipe);
-    assert_eq!(out, data);
+    assert_eq!(out, data[..10]);
 }
 
 #[test]

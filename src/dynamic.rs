@@ -1124,7 +1124,7 @@ impl<T: zeroize::Zeroize + crate::CloneableSecret> Clone for Dynamic<T> {
 ///   `&mut Vec<u8>` directly and their reallocation is `Vec`'s, not this one's. See the
 ///   heap-reallocation residue section in `SECURITY.md`.
 /// - **Whatever fed the bytes in.** Driving this with [`std::io::copy`] passes every byte
-///   through `copy`'s own transfer buffer, and [`std::io::Stdin`] keeps a
+///   through `copy`'s transfer buffer when it uses one, and [`std::io::Stdin`] keeps a
 ///   process-lifetime internal buffer. Nothing here can reach either. To close the
 ///   transfer buffer too, use [`stream_secret`](crate::stream_secret) in place of
 ///   `io::copy`.
@@ -1181,7 +1181,7 @@ impl std::io::Write for Dynamic<alloc::vec::Vec<u8>> {
 /// `Read::read()` copies secret bytes into the caller-supplied buffer.
 /// The caller is responsible for zeroizing that buffer.
 /// [`stream_secret`](crate::stream_secret) brings its own wiped chunk, as shown on
-/// [`as_reader`](Dynamic::as_reader). Do not use [`std::io::copy`]: it reads
+/// [`as_reader`](Dynamic::as_reader). Do not use [`std::io::copy`]: it can read
 /// through its own buffer, which nothing wipes.
 ///
 /// The `Dynamic` wrapper continues to zeroize its contents on drop
@@ -1229,7 +1229,7 @@ impl Dynamic<alloc::vec::Vec<u8>> {
     ///
     /// Each `read()` call copies secret bytes into the caller's buffer, and the caller is
     /// responsible for zeroizing it. [`stream_secret`](crate::stream_secret) does that for
-    /// its own chunk. Do not use [`std::io::copy`]: it reads through its own buffer, which
+    /// its own chunk. Do not use [`std::io::copy`]: it can read through its own buffer, which
     /// nothing wipes. What the writer keeps is outside this crate.
     #[inline]
     pub fn as_reader(&self) -> DynamicReader<'_> {

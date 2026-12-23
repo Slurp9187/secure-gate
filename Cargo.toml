@@ -151,7 +151,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 # There is no `no_std` feature: the crate is `no_std` whenever `std` is off. Three tiers:
 #   default-features = false   core only          Fixed
 #   default (alloc)            core + alloc       + Dynamic, string encoders, serde
-#   std                        all of std         + the std::io impls
+#   std                        all of std         + the std::io impls, stream_secret
 default = ["alloc"]
 
 # Enables heap allocation (Dynamic<T>, Box, Vec, String) + full zeroization of spare capacity.

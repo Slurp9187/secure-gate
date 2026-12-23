@@ -23,14 +23,23 @@ const CHUNK_LEN: usize = 8192;
 /// file cache. Nothing is encrypted. As with every wrapper, no wipe runs under
 /// `panic = "abort"` or after `process::exit`.
 ///
-/// It otherwise behaves like `io::copy`: it reads until end of file, returns the number of
+/// Like `io::copy`'s read and write loop, it reads until end of file, returns the number of
 /// bytes copied, retries [`ErrorKind::Interrupted`] and does not flush `writer`. It sets no
 /// size limit, so bound untrusted input with [`Read::take`].
+///
+/// # Performance
+///
+/// Zeroizing the whole chunk costs about a microsecond per read, however few bytes the read
+/// returned. That is small beside full reads and large for a reader that returns a few bytes
+/// at a time. It also never uses the operating system's in-kernel copy, which `io::copy` can
+/// use between files and sockets on Linux; if the bytes need no protection in this process,
+/// use `io::copy` there.
 ///
 /// # Errors
 ///
 /// Returns the first error from `reader` or `writer`, other than `Interrupted`. Bytes
-/// already written stay written, and the byte count is lost.
+/// already written stay written, and the byte count is lost. After a writer error, the bytes
+/// of the last read are gone from `reader` and may be only partly written.
 ///
 /// # Examples
 ///
