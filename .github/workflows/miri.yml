@@ -9,7 +9,7 @@ name: Miri UB checks
 # (`mlock`, `mprotect`, `VirtualLock`), which Miri cannot emulate, and `region` forms
 # pointers from integers, which `-Zmiri-strict-provenance` rejects. Without `sealed`,
 # `full,std` is exactly what `--all-features` was; the sealed and guarded-block tests run
-# natively on Ubuntu, Windows and macOS in ci.yml's `guarded-block` job instead. On
+# natively on Ubuntu, Windows and macOS in ci.yml's `guarded-block` and `macos` jobs. On
 # `release/0.8`, which has no `sealed`, the two sets are the same.
 #
 # Test binaries that install an inspecting `#[global_allocator]` (heap_zeroize and the
