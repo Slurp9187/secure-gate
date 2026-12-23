@@ -580,9 +580,9 @@ Before production use, review the source, the dependency versions, and these tes
 
 | Line | Security fixes |
 |---|---|
-| The latest minor release on `main` (0.10.x once 0.10.0 ships; 0.9.x until then) | Yes |
+| The latest minor release on `main` (0.10.x) | Yes |
 | 0.8.x (`release/0.8`, for Rust older than 1.87) | Yes, as 0.8.x patch releases |
-| Earlier minor lines on `main` (0.9.x after 0.10.0 ships) | No: upgrade to the latest minor |
+| Earlier minor lines on `main` (0.9.x and before) | No: upgrade to the latest minor |
 | Release candidates | No |
 
 ## Past Advisory
