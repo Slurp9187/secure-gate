@@ -205,6 +205,38 @@ assert_eq!(secret.len(), 26);
 # Ok::<(), std::io::Error>(())
 ```
 
+### To a writer
+
+If the writer takes the bytes as they are, `secret.with_secret(|b| out.write_all(b))` makes no
+extra copy. To feed the secret out in chunks (`std`), use `as_reader()` with a wrapped chunk
+buffer, which is wiped too:
+
+```rust
+use secure_gate::{Dynamic, Fixed, RevealSecret, RevealSecretMut};
+use std::io::{Read, Write};
+
+let secret = Dynamic::<Vec<u8>>::new_with(10_000, |slot| slot.fill(7));
+let mut out = std::io::sink(); // stands in for an encryptor or a hasher
+
+let mut reader = secret.as_reader();
+let mut chunk = Fixed::<[u8; 4096]>::new_with(|_| {});
+let mut total = 0;
+loop {
+    let n = chunk.with_secret_mut(|c| reader.read(c))?;
+    if n == 0 {
+        break;
+    }
+    chunk.with_secret(|c| out.write_all(&c[..n]))?;
+    total += n;
+}
+assert_eq!(total, 10_000);
+# Ok::<(), std::io::Error>(())
+```
+
+- `out` receives the plaintext, and secure-gate does not wipe what it keeps.
+- The whole secret stays in memory while you stream it. This suits keys and small blobs, not
+  large files.
+
 ## Sealed (feature `sealed`)
 
 The secret is encrypted while idle. `with_secret`, `with_role` (sealed roles only) and their

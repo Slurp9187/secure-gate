@@ -9,6 +9,12 @@ Releases before 0.9.0 (the 0.9 release candidates, the 0.8 release candidates an
 earlier version) are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md). The 0.8 line, 0.8.0
 included, is recorded in the `release/0.8` branch's own changelog.
 
+## [Unreleased]
+
+### Documentation
+
+- `llms.txt` shows how to stream a secret out in chunks with `as_reader()` and a wiped buffer.
+
 ## [0.10.1] - 2026-12-23
 
 A patch release with no breaking change: one compile fix in the newtype macros, and
