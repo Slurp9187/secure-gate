@@ -13,7 +13,8 @@ included, is recorded in the `release/0.8` branch's own changelog.
 
 ### Documentation
 
-- `llms.txt` shows how to stream a secret out in chunks with `as_reader()` and a wiped buffer.
+- `llms.txt` shows how to stream a secret out in chunks with `as_reader()` and a wiped buffer, and
+  how to stream a file too big for memory, which `as_reader()` does not help with.
 - The `as_reader()` and `DynamicReader` docs no longer recommend `std::io::copy`, which reads
   through a buffer that nothing wipes. They show a wiped chunk buffer instead.
 

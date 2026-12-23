@@ -234,8 +234,39 @@ assert_eq!(total, 10_000);
 ```
 
 - `out` receives the plaintext, and secure-gate does not wipe what it keeps.
-- The whole secret stays in memory while you stream it. This suits keys and small blobs, not
-  large files.
+- `as_reader()` does not save memory: the whole secret is already in memory, and stays there.
+  Use it for keys and small blobs. It also fits a function that only accepts a `Read`, but the
+  buffer that function reads into is then its own to wipe.
+
+### A file too big for memory
+
+Do not load it into a `Dynamic`. Read the file itself through one wrapped chunk, so only that
+chunk is in memory at a time:
+
+```rust
+use secure_gate::{Fixed, RevealSecret, RevealSecretMut};
+use std::io::{Read, Write};
+
+fn stream(mut file: impl Read, mut out: impl Write) -> std::io::Result<()> {
+    let mut chunk = Fixed::<[u8; 4096]>::new_with(|_| {});
+    loop {
+        let n = chunk.with_secret_mut(|c| file.read(c))?;
+        if n == 0 {
+            return Ok(()); // `chunk` is wiped here, and on an error
+        }
+        chunk.with_secret(|c| out.write_all(&c[..n]))?;
+    }
+}
+
+let file: &[u8] = &[7; 10_000]; // stands in for a `File`
+let mut out = Vec::new(); // stands in for an encryptor from another crate
+stream(file, &mut out)?;
+assert_eq!(out, file);
+# Ok::<(), std::io::Error>(())
+```
+
+Only the chunk is wiped. secure-gate does not encrypt the output, and it does not wipe the
+file, what `out` keeps, or the inside of a `BufReader`, so pass the `File` directly.
 
 ## Sealed (feature `sealed`)
 
