@@ -14,6 +14,8 @@ included, is recorded in the `release/0.8` branch's own changelog.
 ### Documentation
 
 - `llms.txt` shows how to stream a secret out in chunks with `as_reader()` and a wiped buffer.
+- The `as_reader()` and `DynamicReader` docs no longer recommend `std::io::copy`, which reads
+  through a buffer that nothing wipes. They show a wiped chunk buffer instead.
 
 ## [0.10.1] - 2026-12-23
 

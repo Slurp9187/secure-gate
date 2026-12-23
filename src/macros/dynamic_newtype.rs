@@ -658,7 +658,7 @@ macro_rules! dynamic_newtype {
                 fn flush(&mut self) -> ::std::io::Result<()> { ::std::io::Write::flush(&mut self.0) }
             }
             impl $name {
-                /// Zeroizing reader over the secret bytes.
+                /// Reader over the secret bytes. It copies them into your buffer, which you must wipe.
                 #[inline]
                 pub fn as_reader(&self) -> $crate::DynamicReader<'_> { self.0.as_reader() }
             }

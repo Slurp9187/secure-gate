@@ -1179,9 +1179,10 @@ impl std::io::Write for Dynamic<alloc::vec::Vec<u8>> {
 /// # Security
 ///
 /// `Read::read()` copies secret bytes into the caller-supplied buffer.
-/// The caller is responsible for zeroizing that buffer. Prefer piping
-/// directly into encrypted writers (`io::copy` into an encryptor, etc.)
-/// rather than reading into intermediate `Vec<u8>` buffers.
+/// The caller is responsible for zeroizing that buffer; a
+/// [`Fixed`](crate::Fixed) chunk buffer does it on drop, as shown on
+/// [`as_reader`](Dynamic::as_reader). Do not use [`std::io::copy`]: it reads
+/// through its own buffer, which nothing wipes.
 ///
 /// The `Dynamic` wrapper continues to zeroize its contents on drop
 /// regardless of how many bytes have been read out.
@@ -1210,30 +1211,35 @@ impl std::io::Read for DynamicReader<'_> {
 impl Dynamic<alloc::vec::Vec<u8>> {
     /// Returns a [`DynamicReader`] that implements [`std::io::Read`].
     ///
-    /// This replaces the common `with_secret` + `Cursor` boilerplate:
+    /// Use it to feed the secret out in chunks. If the writer takes the bytes as they
+    /// are, `secret.with_secret(|b| out.write_all(b))` makes no extra copy.
     ///
     /// ```rust
     /// # #[cfg(feature = "std")] {
-    /// use std::io;
-    /// use secure_gate::Dynamic;
+    /// use secure_gate::{Dynamic, Fixed, RevealSecret, RevealSecretMut};
+    /// use std::io::{Read, Write};
     ///
     /// let secret = Dynamic::<Vec<u8>>::new(vec![1, 2, 3, 4]);
+    /// let mut encryptor = std::io::sink(); // stand-in for a real encryptor
     ///
-    /// // Before: awkward closure + Cursor dance
-    /// // secret.with_secret(|b| io::copy(&mut Cursor::new(b), &mut encryptor))?;
-    ///
-    /// // After: pipe directly into an encrypted writer — no intermediate buffer
-    /// let mut encryptor = io::sink(); // stand-in for a real encryptor
-    /// io::copy(&mut secret.as_reader(), &mut encryptor).unwrap();
+    /// let mut reader = secret.as_reader();
+    /// let mut chunk = Fixed::<[u8; 4096]>::new_with(|_| {}); // wiped on drop
+    /// loop {
+    ///     let n = chunk.with_secret_mut(|c| reader.read(c)).unwrap();
+    ///     if n == 0 {
+    ///         break;
+    ///     }
+    ///     chunk.with_secret(|c| encryptor.write_all(&c[..n])).unwrap();
+    /// }
     /// # }
     /// ```
     ///
     /// # Security
     ///
-    /// Each `read()` call copies secret bytes into the caller's buffer.
-    /// Prefer piping directly into encrypted writers rather than reading
-    /// into intermediate buffers. The caller is responsible for zeroizing
-    /// any destination buffer.
+    /// Each `read()` call copies secret bytes into the caller's buffer, and the caller is
+    /// responsible for zeroizing it. The `Fixed` chunk above does that on drop. Do not use
+    /// [`std::io::copy`]: it reads through its own buffer, which nothing wipes. What the
+    /// writer keeps is outside this crate.
     #[inline]
     pub fn as_reader(&self) -> DynamicReader<'_> {
         DynamicReader {
