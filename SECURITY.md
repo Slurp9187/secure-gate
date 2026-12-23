@@ -51,15 +51,17 @@ a buffer, the crate does not follow it. It names the exit, documents the copy, a
 | Spare capacity of a held `Vec` / `String` | Copies made through `expose_secret`, or inside a `with_secret` closure |
 | Staging buffers of the `try_from_*` decoders, on rejection too | The input you pass to a decoder or a `From<&[u8]>` / `From<&str>` conversion |
 | The partial write of a failed `try_new_with` | Buffers a `Vec` / `String` abandoned when *you* changed its capacity (§2) |
-| Buffers the wrapper's own `io::Write` outgrows | Buffers a serde deserializer fills before it hands a byte or a string over (its scratch buffer, its input) |
-| The buffer a secret is deserialized into, from its first byte: each one it outgrows, and the whole of it on rejection | What serde `Serialize` and `as_reader` write into |
+| Buffers the wrapper's own `io::Write` outgrows, and the chunk `stream_secret` reads through | Buffers a serde deserializer fills before it hands a byte or a string over (its scratch buffer, its input) |
+| The buffer a secret is deserialized into, from its first byte: each one it outgrows, and the whole of it on rejection | What serde `Serialize`, `as_reader` and `stream_secret` write into, what `stream_secret` reads from, and buffers inside its reader or writer |
 | `sealed` plaintext temporaries and the pre-key | The stack, registers, swap and core dumps (§1, §3) |
 
 Two reasons for a hard line. The left column is a finite list, and each entry has a test
-that fails if the wipe stops (`tests/heap_zeroize.rs`, `tests/asm_dse_check.rs`, and
-`guarded-block`'s own tests for the pre-key). Nothing in the right column can be tested
-from here, and protecting one more layer always looks reasonable, so without the line the
-crate would end up claiming what it cannot prove.
+that fails if the wipe stops (`tests/heap_zeroize.rs`, `tests/asm_dse_check.rs`,
+`tests/stream_secret_tests.rs`, and `guarded-block`'s own tests for the pre-key). For
+`stream_secret`'s chunk, the test covers the wipe between reads; the wipe when the call
+ends is `Fixed`'s drop, which no test observes on this chunk. Nothing in the right column
+can be tested from here, and protecting one more layer always looks reasonable, so without
+the line the crate would end up claiming what it cannot prove.
 
 For a buffer that seems to sit on the line, ask whether the crate could own it without new
 API or `unsafe`. If it can, it is inside. If it cannot, it is documented and left alone.
@@ -150,7 +152,9 @@ are deployment controls that cover what locking cannot.
   the call. Nothing is copied (an inert sentinel is left for the wrapper's `Drop`).
 - **Streaming (`std`):** `as_reader()` copies secret bytes into buffers the caller owns and
   must wipe. `io::Write` on `Dynamic<Vec<u8>>` flows data *into* the wrapper and wipes each
-  buffer it outgrows.
+  buffer it outgrows. `stream_secret(reader, writer)` moves bytes from one to the other
+  through an 8 KiB chunk that it zeroizes after each write and when the call ends; use it
+  instead of `std::io::copy`, which can stage them in a buffer nothing wipes.
 
 ### Audit surfaces
 
@@ -158,7 +162,7 @@ Every way a secret is read, moved, encoded or decoded is an explicit call. Searc
 
 ```
 expose_secret  expose_secret_mut  with_secret  with_secret_mut
-into_inner  into_zeroizing  as_reader
+into_inner  into_zeroizing  as_reader  stream_secret
 from_wrapper  as_wrapper  as_wrapper_mut  into_wrapper
 with_role  with_role_mut  unseal
 SecretLen  byte_len
@@ -283,7 +287,7 @@ fill it once, and move it in with `Dynamic::new(s)`. Nothing enforces the pre-si
 | Known-size key material | `Fixed::<[u8; N]>::new_with`, `from_random` or a decoder | None from building it; returning or passing the `Fixed` by value can leave a stack copy (§1) |
 | Known-size key material, heap only | `Dynamic::<[u8]>::new_with(N, …)`, `from_random(N)` or a decoder | None |
 | Bytes, length known before the fill | `Dynamic::<Vec<u8>>::new_with(len, …)` / `try_new_with` | None |
-| Bytes, length unknown, `std` on | `Dynamic::new(Vec::new())` + the wrapper's `io::Write` | None |
+| Bytes, length unknown, `std` on | `Dynamic::new(Vec::new())` + the wrapper's `io::Write`; from a reader, `stream_secret` into it | None from the crate; the source and any buffer inside the reader are yours |
 | Bytes, length unknown, no `std` | Bound the length and use `new_with(bound, …)`, carrying the real length yourself | None. There is no other safe path. |
 | An owned buffer you built | `Dynamic::new(owned)`: moves it in | Whatever building it left |
 | A borrowed `&[u8]` / `&str` | `From`: copies | Your source stays, unwiped |
@@ -511,7 +515,7 @@ deployment, redact at the logging boundary.
 | Feature | Security impact | Recommendation |
 | --- | --- | --- |
 | `alloc` *(default)* | `Dynamic<T>` and wiping of `Vec` / `String` spare capacity. Without it the crate is `#![no_std]` with no heap, checked in CI on `thumbv7em-none-eabihf`. | Enable unless the target has no heap |
-| `std` | Adds `as_reader()` (copies into caller-owned buffers) and the wiping `io::Write` on `Dynamic<Vec<u8>>`. Not part of `full`. | Enable when you need unknown-length construction (§2) |
+| `std` | Adds `stream_secret` (copies through a zeroized chunk), `as_reader()` (copies into caller-owned buffers) and the wiping `io::Write` on `Dynamic<Vec<u8>>`. Not part of `full`. | Enable when you need unknown-length construction (§2) |
 | `ct-eq` | `.ct_eq()` via `subtle` | Strongly recommended |
 | `rand` | `from_random()` uses the system RNG and panics on failure. A caller-supplied RNG needs no feature: `try_new_with(\|b\| rng.try_fill_bytes(b))`, which wipes on `Err`. | Use `try_new_with` where RNG failure should be handled |
 | `serde-deserialize` | The secret is read into a buffer this crate wipes, from its first byte: no plain `Vec<u8>` or `String` exists in between, and each buffer a byte sequence outgrows is wiped before it is freed (0.9.1, #249; through 0.9.0 a 1008-byte `Dynamic<Vec<u8>>` from a JSON array left 5 freed blocks holding 992 bytes). Rejected input is wiped too. `Fixed<[u8; N]>` pre-sizes and rejects over-length input before growing. **Stops at the deserializer:** what it buffers before handing a byte or a string over is its own, and for text that includes `serde_json`'s scratch buffer when the string has escapes. 1 MiB default limit (`MAX_DESERIALIZE_BYTES`, or `deserialize_with_limit`), checked as bytes arrive. | Trusted sources; cap size at the transport. Where the deserializer's own residue matters, fill a `new_with` slot instead |

@@ -1,6 +1,6 @@
 [package]
 name = "secure-gate"
-version = "0.10.1"
+version = "0.10.2"
 edition = "2024"
 rust-version = "1.87"
 license = "MIT OR Apache-2.0"
@@ -151,7 +151,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 # There is no `no_std` feature: the crate is `no_std` whenever `std` is off. Three tiers:
 #   default-features = false   core only          Fixed
 #   default (alloc)            core + alloc       + Dynamic, string encoders, serde
-#   std                        all of std         + the std::io impls
+#   std                        all of std         + the std::io impls, stream_secret
 default = ["alloc"]
 
 # Enables heap allocation (Dynamic<T>, Box, Vec, String) + full zeroization of spare capacity.
@@ -165,9 +165,9 @@ alloc = [
     "bech32?/alloc",
 ]
 
-# Implies alloc. Adds only std::io impls: Write for Dynamic<Vec<u8>> and SlotWriter, and
-# Dynamic::as_reader() (Read). Changes no wipe that exists without it; that Write impl wipes
-# each buffer it outgrows.
+# Implies alloc. Adds only std::io items: Write for Dynamic<Vec<u8>> and SlotWriter,
+# Dynamic::as_reader() (Read), and stream_secret(). Changes no wipe that exists without it;
+# that Write impl wipes each buffer it outgrows, and stream_secret wipes its own chunk.
 std = ["alloc"]
 
 # Rand: secure random generation

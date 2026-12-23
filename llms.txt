@@ -40,7 +40,7 @@ secure-gate = { version = "0.10", features = ["rand", "ct-eq", "encoding-hex"] }
 | Feature | Adds |
 |---|---|
 | `alloc` (default) | `Dynamic`, encoders that return strings |
-| `std` | `io::Write` on `Dynamic<Vec<u8>>` and `SlotWriter`; `Dynamic<Vec<u8>>::as_reader()`, which copies into a buffer you own and must wipe. `Vec<u8>` roles have both |
+| `std` | `stream_secret` (0.10.2 or later); `io::Write` on `Dynamic<Vec<u8>>` and `SlotWriter`; `Dynamic<Vec<u8>>::as_reader()`, which copies into a buffer you own and must wipe. `Vec<u8>` roles have the last two |
 | `rand` | `from_random()`; panics if the system RNG fails |
 | `ct-eq` | `ct_eq` |
 | `encoding` | `encoding-hex`, `encoding-base32`, `encoding-base64`, `encoding-bech32` |
@@ -184,51 +184,36 @@ Bound a length that comes from input before you allocate it. Without `std`, this
 only safe way to take a secret of unknown length: allocate the bound and keep the real length
 yourself.
 
-If the length is unknown (`std`), read through a wrapped chunk and write to the wrapper
-itself, which wipes each buffer it outgrows:
+If the length is unknown (`std`), use `stream_secret` and write to the wrapper itself. The
+two wipes compose: `stream_secret` wipes its chunk, and the wrapper wipes each buffer it
+outgrows.
 
 ```rust
-use secure_gate::{Dynamic, Fixed, RevealSecret, RevealSecretMut, SecretLen};
-use std::io::{Read, Write};
+use secure_gate::{Dynamic, SecretLen, stream_secret};
+use std::io::Read;
 
-let mut source: &[u8] = b"a secret of unknown length";
+let source: &[u8] = b"a secret of unknown length";
 let mut secret = Dynamic::<Vec<u8>>::new(Vec::new()); // empty, so `new` leaves nothing behind
-let mut chunk = Fixed::<[u8; 64]>::new_with(|_| {});
-loop {
-    let n = chunk.with_secret_mut(|c| source.read(c))?;
-    if n == 0 {
-        break;
-    }
-    chunk.with_secret(|c| secret.write_all(&c[..n]))?; // the wrapper's `write_all`, not the `Vec`'s
-}
+stream_secret(&mut source.take(1024), &mut secret)?; // `take` bounds untrusted input
 assert_eq!(secret.len(), 26);
 # Ok::<(), std::io::Error>(())
 ```
 
+`take` stops at the bound without an error. To reject longer input, take one byte more than
+you accept and check the length.
+
 ### To a writer
 
 If the writer takes the bytes as they are, `secret.with_secret(|b| out.write_all(b))` makes no
-extra copy. To feed the secret out in chunks (`std`), use `as_reader()` with a wrapped chunk
-buffer, which is wiped too:
+extra copy. To feed the secret out in chunks (`std`), pass `as_reader()` to `stream_secret`:
 
 ```rust
-use secure_gate::{Dynamic, Fixed, RevealSecret, RevealSecretMut};
-use std::io::{Read, Write};
+use secure_gate::{Dynamic, stream_secret};
 
 let secret = Dynamic::<Vec<u8>>::new_with(10_000, |slot| slot.fill(7));
 let mut out = std::io::sink(); // stands in for an encryptor or a hasher
 
-let mut reader = secret.as_reader();
-let mut chunk = Fixed::<[u8; 4096]>::new_with(|_| {});
-let mut total = 0;
-loop {
-    let n = chunk.with_secret_mut(|c| reader.read(c))?;
-    if n == 0 {
-        break;
-    }
-    chunk.with_secret(|c| out.write_all(&c[..n]))?;
-    total += n;
-}
+let total = stream_secret(&mut secret.as_reader(), &mut out)?;
 assert_eq!(total, 10_000);
 # Ok::<(), std::io::Error>(())
 ```
@@ -240,27 +225,16 @@ assert_eq!(total, 10_000);
 
 ### A file too big for memory
 
-Do not load it into a `Dynamic`. Read the file itself through one wrapped chunk, so only that
-chunk is in memory at a time:
+Do not load it into a `Dynamic`, and do not use `io::copy`. `stream_secret` reads the file
+through an 8 KiB chunk that it zeroizes, so only that much of it is in the crate's hands at a
+time:
 
 ```rust
-use secure_gate::{Fixed, RevealSecret, RevealSecretMut};
-use std::io::{Read, Write};
+use secure_gate::stream_secret;
 
-fn stream(mut file: impl Read, mut out: impl Write) -> std::io::Result<()> {
-    let mut chunk = Fixed::<[u8; 4096]>::new_with(|_| {});
-    loop {
-        let n = chunk.with_secret_mut(|c| file.read(c))?;
-        if n == 0 {
-            return Ok(()); // `chunk` is wiped here, and on an error
-        }
-        chunk.with_secret(|c| out.write_all(&c[..n]))?;
-    }
-}
-
-let file: &[u8] = &[7; 10_000]; // stands in for a `File`
+let file: &[u8] = &[7; 100_000]; // stands in for a `File`
 let mut out = Vec::new(); // stands in for an encryptor from another crate
-stream(file, &mut out)?;
+stream_secret(&mut &*file, &mut out)?;
 assert_eq!(out, file);
 # Ok::<(), std::io::Error>(())
 ```
@@ -359,6 +333,7 @@ secure-gate wipes the buffers it owns. It does not follow the secret past these 
 | `EncodedSecret::into_zeroizing()` | Copies made from the `Zeroizing<String>`; it is itself wiped on drop |
 | `&encoded` | Any owned copy: `.to_string()`, `json!({"key": &*encoded})` |
 | `as_reader()`, serde `Serialize` | The buffer or output written to |
+| `stream_secret` | The source, the output, and any buffer inside the reader or writer. Only its own chunk is wiped |
 | What you pass in: `From<&str>`, `From<&[u8]>`, `TryFrom<&[u8]>`, `new([u8; N])`, `try_from_*(text)`, parsed text | Your original |
 | `io::copy`, `Stdin`, a `BufReader` | Their own internal buffers |
 | Moving a `Fixed` or a fixed-size role (by value, by return, into a field), including the one a fixed-size `unseal()` returns. A heap secret moves only its pointer | The old stack slot |
