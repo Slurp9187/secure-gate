@@ -115,7 +115,7 @@ your own `rand = "0.10"` dependency; any RNG that can fill a byte slice works.
 | Feature | Adds |
 |---|---|
 | `alloc` _(default)_ | `Dynamic<T>`, including wiping `Vec` / `String` spare capacity |
-| `std` | `std::io::Write` for `Dynamic<Vec<u8>>` and `SlotWriter`, and `Dynamic::as_reader()` (`std::io::Read`). Implies `alloc` |
+| `std` | `std::io::Write` for `Dynamic<Vec<u8>>` and `SlotWriter`, `Dynamic::as_reader()` (`std::io::Read`), and `stream_secret` (`io::copy` through a zeroized chunk). Implies `alloc` |
 | `rand` | `from_random()` (system RNG); heap-free for `Fixed`. For an RNG you supply, use `try_new_with(\|b\| rng.try_fill_bytes(b))`, which needs no feature |
 | `ct-eq` | `ConstantTimeEq` via `subtle` |
 | `encoding` | All of `encoding-hex`, `-base32`, `-base64`, `-bech32`; see [Encoding](#encoding) |
@@ -133,7 +133,7 @@ default, and two features decide how much of the standard library it uses:
 |---|---|---|
 | `default-features = false` | `core` only: no heap, no OS | `Fixed` and its decoders |
 | nothing (the default, `alloc`) | `core` + `alloc`: a heap, still no OS | adds `Dynamic`, the string encoders and `serde` |
-| `features = ["std"]` | all of `std` | adds `std::io::Write` on `Dynamic<Vec<u8>>` and `SlotWriter`, and `Dynamic::as_reader()` |
+| `features = ["std"]` | all of `std` | adds `std::io::Write` on `Dynamic<Vec<u8>>` and `SlotWriter`, `Dynamic::as_reader()` and `stream_secret` |
 
 `alloc` is the only default feature, so turning the defaults off is how you turn the heap off.
 List what you still want after it:
@@ -243,6 +243,7 @@ call you can grep for:
 | `to_hex` and the other encoders | An `EncodedSecret` | Wiped on drop, `Debug` redacted. It derefs to `str` on purpose, to hand the text to APIs that take `&str`; `.to_string()` or `&*enc` makes a copy nothing tracks |
 | `EncodedSecret::into_zeroizing` | A `Zeroizing<String>` | Wiped on drop, but it derefs to `String` |
 | `as_reader`, serde `Serialize` | Bytes in a buffer you or another library own | None |
+| `stream_secret` (`std`) | Bytes in the writer you passed | Its own 8 KiB chunk is wiped; the source, the output and buffers inside the reader or writer are not |
 | What you pass in (`"…".into()`, `try_from_hex(&s)`, `From<&[u8]>`) | Your original input | Never wrapped: only the wrapper's copy is wiped |
 | Changing a `Dynamic<Vec<u8>>` / `Dynamic<String>`'s capacity through `with_secret_mut` or `expose_secret_mut` (`push`, `reserve`, `write!`, `shrink_to_fit`) | The same wrapper, in a new buffer | Each reallocation frees the old buffer unwiped. Pre-size, write a `Dynamic<Vec<u8>>` through its own `io::Write` (`std`), or use `Dynamic<[u8]>` (SECURITY.md §2) |
 

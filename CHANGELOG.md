@@ -11,12 +11,19 @@ included, is recorded in the `release/0.8` branch's own changelog.
 
 ## [Unreleased]
 
+### Added
+
+- `stream_secret(reader, writer)`, behind `std`: copies everything from a reader to a writer, as
+  `std::io::copy` does, through an 8 KiB chunk that is zeroized after each write and when the call
+  ends. Only that chunk is wiped, not the source, the output or any buffer inside the reader or
+  writer.
+
 ### Documentation
 
-- `llms.txt` shows how to stream a secret out in chunks with `as_reader()` and a wiped buffer, and
-  how to stream a file too big for memory, which `as_reader()` does not help with.
+- `llms.txt` shows how to stream a secret out with `as_reader()`, and how to stream a file too big
+  for memory, which `as_reader()` does not help with.
 - The `as_reader()` and `DynamicReader` docs no longer recommend `std::io::copy`, which reads
-  through a buffer that nothing wipes. They show a wiped chunk buffer instead.
+  through a buffer that nothing wipes. They show `stream_secret` instead.
 
 ## [0.10.1] - 2026-12-23
 

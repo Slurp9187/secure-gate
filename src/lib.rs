@@ -221,7 +221,7 @@
 //! | Feature | Default | Description |
 //! |---------|---------|-------------|
 //! | `alloc` | **yes** | Heap types ([`Dynamic<T>`]), `Vec`/`String` zeroization |
-//! | `std` | no | `std::io::Write` on `Dynamic<Vec<u8>>` and [`SlotWriter`], and `Dynamic::as_reader()` (implies `alloc`) |
+//! | `std` | no | `std::io::Write` on `Dynamic<Vec<u8>>` and [`SlotWriter`], `Dynamic::as_reader()` and `stream_secret` (implies `alloc`) |
 //! | | | **Cryptographic** |
 //! | `ct-eq` | no | [`ConstantTimeEq`] via `subtle` — timing-safe comparison |
 //! | `rand` | no | `from_random()` (system RNG) — `no_std` for [`Fixed`] |
@@ -267,7 +267,7 @@
 //! |---|---|---|
 //! | `default-features = false` | `core` only: no heap, no OS | [`Fixed<T>`] and its decoders |
 //! | nothing (the default, `alloc`) | `core` + `alloc`: a heap, still no OS | adds [`Dynamic<T>`], the string encoders and serde |
-//! | `features = ["std"]` | all of `std` | adds the `std::io` impls |
+//! | `features = ["std"]` | all of `std` | adds the `std::io` impls and `stream_secret` |
 //!
 //! `alloc` is the only default feature, so `default-features = false` is how the heap is
 //! turned off. `serde`, `serde-serialize`, `serde-deserialize` and `full` turn `alloc` back
@@ -277,7 +277,9 @@
 //! No wipe gets weaker or stronger with the tier. `alloc` brings `Vec` and `String` into
 //! the crate together with the wiping of their spare capacity. `std` changes nothing that
 //! exists without it; its `io::Write` on `Dynamic<Vec<u8>>` wipes each buffer it outgrows,
-//! which makes it the way to build a secret whose length is not known up front.
+//! which makes it the way to build a secret whose length is not known up front. `std` also
+//! adds `stream_secret`, which copies from a reader to a writer, as `io::copy` does, through
+//! a chunk that is zeroized.
 //!
 //! MSRV: **1.87** (Rust edition 2024).
 //!
@@ -361,6 +363,8 @@ mod dynamic;
 mod secret_visitor;
 
 mod slot_writer;
+#[cfg(feature = "std")]
+mod stream;
 
 /// Fixed-size secret wrapper types - always available with zero dependencies.
 /// These provide fundamental secure storage abstractions for fixed-size data.
@@ -452,6 +456,9 @@ pub use sealed::LockError;
 /// Cursor-like reader over [`Dynamic<Vec<u8>>`] — see [`Dynamic::as_reader`].
 #[cfg(feature = "std")]
 pub use dynamic::DynamicReader;
+
+#[cfg(feature = "std")]
+pub use stream::stream_secret;
 
 /// Append-shaped writing into the fixed slot handed to a sized `new_with`.
 ///

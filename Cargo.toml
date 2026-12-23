@@ -165,9 +165,9 @@ alloc = [
     "bech32?/alloc",
 ]
 
-# Implies alloc. Adds only std::io impls: Write for Dynamic<Vec<u8>> and SlotWriter, and
-# Dynamic::as_reader() (Read). Changes no wipe that exists without it; that Write impl wipes
-# each buffer it outgrows.
+# Implies alloc. Adds only std::io items: Write for Dynamic<Vec<u8>> and SlotWriter,
+# Dynamic::as_reader() (Read), and stream_secret(). Changes no wipe that exists without it;
+# that Write impl wipes each buffer it outgrows, and stream_secret wipes its own chunk.
 std = ["alloc"]
 
 # Rand: secure random generation
