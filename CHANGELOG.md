@@ -9,7 +9,10 @@ Releases before 0.9.0 (the 0.9 release candidates, the 0.8 release candidates an
 earlier version) are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md). The 0.8 line, 0.8.0
 included, is recorded in the `release/0.8` branch's own changelog.
 
-## [Unreleased]
+## [0.10.2] - 2026-12-23
+
+A patch release with no breaking change: one new function, `stream_secret`, and documentation
+about streaming secrets. MSRV stays 1.87.
 
 ### Added
 
