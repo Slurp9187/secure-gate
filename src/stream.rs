@@ -55,8 +55,8 @@ const CHUNK_LEN: usize = 8192;
 /// # Ok::<(), std::io::Error>(())
 /// ```
 ///
-/// A secret of unknown length, into a wrapper, whose own [`Write`] wipes each buffer it
-/// outgrows:
+/// A secret of unknown length, into a wrapper. The two wipes compose: this function wipes
+/// its chunk, and the wrapper's own [`Write`] wipes each buffer it outgrows.
 ///
 /// ```rust
 /// use secure_gate::{Dynamic, SecretLen, stream_secret};
@@ -77,6 +77,8 @@ where
     let mut total = 0u64;
     loop {
         match chunk.with_secret_mut(|c| reader.read(c)) {
+            // Returns before the `zeroize` below on purpose: a reader may have written to
+            // the chunk even here, and `Fixed`'s drop wipes it on the way out.
             Ok(0) => return Ok(total),
             Ok(n) => {
                 chunk.with_secret(|c| writer.write_all(&c[..n]))?;

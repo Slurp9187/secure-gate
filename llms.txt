@@ -184,8 +184,9 @@ Bound a length that comes from input before you allocate it. Without `std`, this
 only safe way to take a secret of unknown length: allocate the bound and keep the real length
 yourself.
 
-If the length is unknown (`std`), use `stream_secret` and write to the wrapper itself, which
-wipes each buffer it outgrows:
+If the length is unknown (`std`), use `stream_secret` and write to the wrapper itself. The
+two wipes compose: `stream_secret` wipes its chunk, and the wrapper wipes each buffer it
+outgrows.
 
 ```rust
 use secure_gate::{Dynamic, SecretLen, stream_secret};
