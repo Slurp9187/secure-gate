@@ -12,6 +12,9 @@ Secure wrappers for secrets with **explicit access** and **mandatory zeroization
 > **Security Notice**: This crate has **not undergone independent audit**.
 > Review the code and [SECURITY.md](https://github.com/Slurp9187/secure-gate/blob/main/SECURITY.md) before production use.
 
+**AI agents:** read [llms.txt](https://github.com/Slurp9187/secure-gate/blob/main/llms.txt), a
+short usage guide. It also ships inside the crate.
+
 ## A guardrail, not a vault
 
 secure-gate stops the ordinary mistakes: a secret printed by `{:?}`, compared with `==`,

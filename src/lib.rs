@@ -323,6 +323,9 @@
 //! Full discussion in
 //! [SECURITY.md § Inherent Rust Limitations](https://github.com/Slurp9187/secure-gate/blob/main/SECURITY.md#inherent-rust-limitations).
 //!
+//! **AI agents:** read `llms.txt`, a short usage guide. It is in this crate's package, next
+//! to `Cargo.toml`, and [on GitHub](https://github.com/Slurp9187/secure-gate/blob/main/llms.txt).
+//!
 //! See the [README](https://github.com/Slurp9187/secure-gate/blob/main/README.md) and
 //! [SECURITY.md](https://github.com/Slurp9187/secure-gate/blob/main/SECURITY.md) for full details.
 
@@ -606,3 +609,10 @@ pub use error::FromSliceError;
 #[cfg(all(doctest, feature = "full"))]
 #[doc = include_str!("../README.md")]
 pub struct ReadmeDoctests;
+
+// The same for `llms.txt`, the guide for AI agents, which ships in the package. It is
+// gated on every feature it shows, so its examples stay as written, without `cfg` lines;
+// CI's `--all-features` doctest job runs them.
+#[cfg(all(doctest, feature = "full", feature = "std", feature = "sealed"))]
+#[doc = include_str!("../llms.txt")]
+pub struct LlmsGuideDoctests;

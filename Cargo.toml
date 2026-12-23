@@ -24,6 +24,8 @@ include = [
     "/LICENSE*",
     "/README.md",
     "/SECURITY.md",
+    # The guide for AI agents, shipped so it matches the installed version.
+    "/llms.txt",
 ]
 
 [dependencies]
