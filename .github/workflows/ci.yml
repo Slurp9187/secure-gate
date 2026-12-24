@@ -198,18 +198,13 @@ jobs:
           # Feature sets do not behave differently per system, so the two widest run there
           # and the rest stay on Ubuntu. What these rows add is the whole runtime suite,
           # `tests/heap_zeroize.rs` (the allocator-level wipe checks) included, on the
-          # Windows and macOS allocators, and on ARM64, which is what `macos-latest` is.
-          # No `lint`: clippy and the doctests do not vary by system. macOS gets one row,
-          # not two: hosted macOS ARM64 runners are scarce, and a job GitHub cannot place
-          # within about fifteen minutes is cancelled, which fails `CI passed`.
+          # Windows allocator. macOS has no row here: its suite runs in the `macos` job.
+          # No `lint`: clippy and the doctests do not vary by system.
           - name: full, Windows
             os: windows-latest
             features: "--features=full"
           - name: all features, Windows
             os: windows-latest
-            features: "--all-features"
-          - name: all features, macOS
-            os: macos-latest
             features: "--all-features"
 
           # ── Other architectures ───────────────────────────────────────────────
@@ -433,8 +428,9 @@ jobs:
   # Excluded from the root workspace like residue-probe, so no other job builds it on its
   # own terms. Its behavior is per operating system (guard pages, locks that survive or not
   # across a protection change, MADV_DONTDUMP on Linux), so it runs on all three, at the MSRV
-  # and on stable. The sealed tests of this crate, which sit on top of it, run beside it,
-  # at the MSRV as well as on stable; the `test` job's cross-OS rows run stable only.
+  # and on stable: Linux and Windows here, macOS in the `macos` job below. The sealed tests
+  # of this crate, which sit on top of it, run beside it, at the MSRV as well as on stable;
+  # the `test` job's cross-OS rows run stable only.
   # ---------------------------------------------------------------------------
   guarded-block:
     name: guarded-block – ${{ matrix.os }}, ${{ matrix.toolchain }}
@@ -443,7 +439,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
         toolchain: [stable, "1.85"]
         # guarded-block's MSRV is 1.85; secure-gate's is 1.87 (patched `ctutils`), so the
         # sealed-tests step below runs on 1.87 where guarded-block runs on 1.85.
@@ -489,6 +485,72 @@ jobs:
 
       - name: secure-gate sealed tests on this OS
         run: cargo +${{ matrix.sealed_toolchain }} test --features sealed --lib --test sealed --test sealed_lock --test sealed_glob_import
+
+  # ---------------------------------------------------------------------------
+  # macOS job — every macOS check, on one runner
+  #
+  # Hosted macOS ARM64 runners are scarce, and a job GitHub cannot place within about
+  # fifteen minutes is cancelled, which fails `CI passed`. As three jobs (the all-features
+  # suite, and guarded-block on stable and on 1.85) each run needed three runners, so these
+  # are steps of one job. What the `test` and `guarded-block` jobs run on the other systems
+  # is repeated here; a check added there belongs here too. Every check step runs even if
+  # an earlier one failed, so one run reports all the failures.
+  # ---------------------------------------------------------------------------
+  macos:
+    name: macOS – all features and guarded-block
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install Rust stable
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: stable
+          components: clippy, rustfmt
+          cache-workspaces: |
+            guarded-block
+            .
+
+      # guarded-block's MSRV is 1.85; secure-gate's is 1.87.
+      - name: Install Rust 1.85 and 1.87
+        run: rustup toolchain install 1.85 1.87 --profile minimal
+
+      # The whole runtime suite, `tests/heap_zeroize.rs` (the allocator-level wipe checks)
+      # included. The `--skip`s are the ones the `test` job explains.
+      - name: Run tests (all features)
+        run: cargo +stable test -p secure-gate --tests --all-features -- --skip compile_fail --skip serializable_secret_misuse
+
+      - name: cargo test (guarded-block, stable)
+        if: ${{ !cancelled() }}
+        run: cargo +stable test --manifest-path guarded-block/Cargo.toml
+
+      - name: cargo clippy (guarded-block)
+        if: ${{ !cancelled() }}
+        run: cargo +stable clippy --manifest-path guarded-block/Cargo.toml --all-targets -- -D warnings
+
+      - name: cargo fmt --check (guarded-block)
+        if: ${{ !cancelled() }}
+        run: cargo +stable fmt --manifest-path guarded-block/Cargo.toml --check
+
+      - name: cargo doc (guarded-block)
+        if: ${{ !cancelled() }}
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo +stable doc --manifest-path guarded-block/Cargo.toml --no-deps
+
+      - name: secure-gate sealed tests (stable)
+        if: ${{ !cancelled() }}
+        run: cargo +stable test --features sealed --lib --test sealed --test sealed_lock --test sealed_glob_import
+
+      - name: cargo test (guarded-block, 1.85)
+        if: ${{ !cancelled() }}
+        run: cargo +1.85 test --manifest-path guarded-block/Cargo.toml
+
+      - name: secure-gate sealed tests (1.87)
+        if: ${{ !cancelled() }}
+        run: cargo +1.87 test --features sealed --lib --test sealed --test sealed_lock --test sealed_glob_import
 
   # ---------------------------------------------------------------------------
   # guarded-block on FreeBSD — the same suite, on a BSD kernel
@@ -690,6 +752,7 @@ jobs:
       - asan-heap
       - residue-probe
       - guarded-block
+      - macos
       - package
       - features
       - sealed-zeroize
