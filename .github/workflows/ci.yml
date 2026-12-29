@@ -495,10 +495,14 @@ jobs:
   # are steps of one job. What the `test` and `guarded-block` jobs run on the other systems
   # is repeated here; a check added there belongs here too. Every check step runs even if
   # an earlier one failed, so one run reports all the failures.
+  #
+  # Temporarily on Intel (`macos-26-intel`), because the ARM64 runners were rarely assigned.
+  # Until this returns to `macos-latest`, nothing here runs on Apple Silicon or its 16 KiB
+  # pages. Revisit in February 2027.
   # ---------------------------------------------------------------------------
   macos:
     name: macOS – all features and guarded-block
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     timeout-minutes: 45
     steps:
       - name: Checkout repository
